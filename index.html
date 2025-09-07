@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistema de Gerenciamento - Campeonato de Badminton</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <div class="header-content">
+            <img src="https://i.postimg.cc/MGzsV3Mh/images.jpg" alt="Team Poona Logo" class="logo">
+            <div class="header-text">
+                <h1>🏸 Campeonato de Badminton</h1>
+            </div>
+        </div>
+        </header>
+
+        <nav class="tabs">
+            <button class="tab-button active" onclick="showTab('cadastro')">Cadastro de Jogadores</button>
+            <button class="tab-button" onclick="showTab('tabela-jogos')">Tabela de Jogos</button>
+            <button class="tab-button" onclick="showTab('resultados')">Resultados</button>
+            <button class="tab-button" onclick="showTab('classificacao')">Classificação</button>
+            <button class="tab-button" onclick="showTab('configuracao')">Configuração</button>
+        </nav>
+
+        <!-- Aba Cadastro de Jogadores -->
+        <div id="cadastro" class="tab-content active">
+            <h2>Cadastro de Jogadores</h2>
+            <form id="form-jogador">
+                <div class="form-group">
+                    <label for="nome-jogador">Nome do Jogador:</label>
+                    <input type="text" id="nome-jogador" required>
+                </div>
+                
+                <div class="form-group">
+                    <label for="categoria">Categoria:</label>
+                    <select id="categoria" required>
+                        <option value="">Selecione uma categoria</option>
+                        <option value="A-Masculino">A - Adulto Masculino</option>
+                        <option value="A-Feminino">A - Adulto Feminino</option>
+                        <option value="A-Misto">A - Misto Adulto</option>
+                        <option value="B-Masculino">B - Adulto Masculino</option>
+                        <option value="B-Feminino">B - Adulto Feminino</option>
+                        <option value="B-Misto">B - Misto Adulto</option>
+                        <option value="C-Masculino">C - Adulto Masculino</option>
+                        <option value="C-Feminino">C - Adulto Feminino</option>
+                        <option value="C-Misto">C - Misto Adulto</option>
+                        <option value="Infantil-Masculino">Infantil Masculino</option>
+                        <option value="Infantil-Feminino">Infantil Feminino</option>
+                        <option value="Infantil-Misto">Misto Infantil</option>
+                    </select>
+                </div>
+                
+                <button type="submit">Cadastrar Jogador</button>
+            </form>
+
+            <div class="jogadores-lista">
+                <h3>Jogadores Cadastrados</h3>
+                <div id="lista-jogadores"></div>
+                <button id="gerar-tabela" onclick="gerarTabelaJogos()" style="display: none;">Gerar Tabela de Jogos</button>
+            </div>
+        </div>
+
+        <!-- Aba Tabela de Jogos -->
+        <div id="tabela-jogos" class="tab-content">
+            <h2>Tabela de Jogos</h2>
+            <div class="filtros-container">
+                <div class="filtro-categoria">
+                    <label for="filtro-cat">Filtrar por Categoria:</label>
+                    <select id="filtro-cat" onchange="filtrarJogos()">
+                        <option value="">Todas as categorias</option>
+                    </select>
+                </div>
+                
+                <div class="filtro-categoria">
+                    <label for="filtro-data">Filtrar por Data:</label>
+                    <input type="date" id="filtro-data" onchange="filtrarJogos()">
+                    <button onclick="limparFiltroData()">Limpar</button>
+                </div>
+                
+                <div class="filtro-categoria">
+                    <label for="filtro-status">Filtrar por Status:</label>
+                    <select id="filtro-status" onchange="filtrarJogos()">
+                        <option value="">Todos os status</option>
+                        <option value="pendente">Pendentes</option>
+                        <option value="finalizado">Finalizados</option>
+                    </select>
+                </div>
+            </div>
+            <div id="jogos-container"></div>
+        </div>
+
+        <!-- Aba Resultados -->
+        <div id="resultados" class="tab-content">
+            <h2>Resultados</h2>
+            <div class="filtros-container">
+                <div class="filtro-categoria">
+                    <label for="filtro-cat-resultados">Filtrar por Categoria:</label>
+                    <select id="filtro-cat-resultados" onchange="filtrarResultados()">
+                        <option value="">Todas as categorias</option>
+                    </select>
+                </div>
+                
+                <div class="filtro-categoria">
+                    <label for="filtro-data-resultados">Filtrar por Data:</label>
+                    <input type="date" id="filtro-data-resultados" onchange="filtrarResultados()">
+                    <button onclick="limparFiltroDataResultados()">Limpar</button>
+                </div>
+                
+                <div class="filtro-categoria">
+                    <label for="filtro-nome-resultados">Filtrar por Nome:</label>
+                    <input type="text" id="filtro-nome-resultados" placeholder="Digite o nome do jogador" onchange="filtrarResultados()" oninput="filtrarResultados()">
+                    <button onclick="limparFiltroNomeResultados()">Limpar</button>
+                </div>
+            </div>
+            <div id="resultados-container"></div>
+        </div>
+
+        <!-- Aba Classificação -->
+        <div id="classificacao" class="tab-content">
+            <h2>Classificação por Categoria</h2>
+            <div class="filtros-container">
+                <div class="filtro-categoria">
+                    <label for="filtro-cat-classificacao">Filtrar por Categoria:</label>
+                    <select id="filtro-cat-classificacao" onchange="filtrarClassificacao()">
+                        <option value="">Todas as categorias</option>
+                    </select>
+                </div>
+            </div>
+            <div id="classificacao-container"></div>
+        </div>
+
+        <!-- Aba Configuração -->
+        <div id="configuracao" class="tab-content">
+            <h2>Configuração de Categorias</h2>
+            
+            <div class="config-section">
+                <h3>Adicionar Nova Categoria</h3>
+                <form id="form-categoria" class="form-container">
+                    <div class="form-group">
+                        <label for="nome-categoria">Nome da Categoria:</label>
+                        <input type="text" id="nome-categoria" placeholder="Ex: B-Masculino, A-Feminino" required>
+                    </div>
+                    <button type="submit">Adicionar Categoria</button>
+                </form>
+            </div>
+            
+            <div class="config-section">
+                <h3>Categorias Existentes</h3>
+                <div id="lista-categorias"></div>
+            </div>
+            
+            <!-- Modal de edição de categoria -->
+            <div id="modal-editar-categoria" class="modal" style="display: none;">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h3>Editar Categoria</h3>
+                        <span class="close" onclick="fecharModalEdicao()">&times;</span>
+                    </div>
+                    <div class="modal-body">
+                        <form id="form-editar-categoria">
+                            <div class="form-group">
+                                <label for="categoria-original">Categoria Atual:</label>
+                                <input type="text" id="categoria-original" readonly>
+                            </div>
+                            <div class="form-group">
+                                <label for="nova-categoria">Nova Categoria:</label>
+                                <input type="text" id="nova-categoria" required>
+                            </div>
+                            <div class="form-actions">
+                                <button type="submit" class="btn btn-primary">Salvar</button>
+                                <button type="button" class="btn btn-secondary" onclick="fecharModalEdicao()">Cancelar</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>
