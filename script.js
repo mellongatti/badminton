@@ -297,6 +297,26 @@ function gerarTabelaJogos() {
 }
 
 // Atualizar filtro de categoria
+// Função para limpar jogos órfãos (jogos de jogadores que não existem mais)
+function limparJogosOrfaos() {
+    const jogadores = db.getJogadores();
+    const jogos = db.getJogos();
+    const jogadoresIds = new Set(jogadores.map(j => j.id));
+    
+    const jogosOrfaos = jogos.filter(jogo => 
+        !jogadoresIds.has(jogo.jogador1Id) || !jogadoresIds.has(jogo.jogador2Id)
+    );
+    
+    jogosOrfaos.forEach(jogo => {
+        console.log('Removendo jogo órfão:', jogo);
+        db.removeJogo(jogo.id);
+    });
+    
+    if (jogosOrfaos.length > 0) {
+        sincronizarDados();
+    }
+}
+
 function atualizarFiltroCategoria() {
     const select = document.getElementById('filtro-cat');
     
@@ -326,7 +346,10 @@ function atualizarTabelaJogos() {
     const filtroData = document.getElementById('filtro-data').value;
     const filtroStatus = document.getElementById('filtro-status').value;
     
-    let jogosFiltrados = jogos;
+    // Limpar jogos órfãos antes de exibir
+    limparJogosOrfaos();
+    
+    let jogosFiltrados = db.getJogos();
     
     // Filtrar por categoria
     if (filtroCategoria) {
@@ -341,7 +364,7 @@ function atualizarTabelaJogos() {
     // Filtrar por status
     if (filtroStatus) {
         jogosFiltrados = jogosFiltrados.filter(jogo => {
-            const resultado = resultados.find(r => r.jogoId === jogo.id);
+            const resultado = db.getResultados().find(r => r.jogoId === jogo.id);
             const status = resultado ? 'finalizado' : 'pendente';
             return status === filtroStatus;
         });
@@ -368,8 +391,8 @@ function atualizarTabelaJogos() {
         const jogosA = jogosPorCategoria[catA];
         const jogosB = jogosPorCategoria[catB];
         
-        const temPendentesA = jogosA.some(jogo => !resultados.find(r => r.jogoId === jogo.id));
-        const temPendentesB = jogosB.some(jogo => !resultados.find(r => r.jogoId === jogo.id));
+        const temPendentesA = jogosA.some(jogo => !db.getResultados().find(r => r.jogoId === jogo.id));
+        const temPendentesB = jogosB.some(jogo => !db.getResultados().find(r => r.jogoId === jogo.id));
         
         // Categorias com pendentes primeiro
         if (temPendentesA && !temPendentesB) return -1;
@@ -382,8 +405,8 @@ function atualizarTabelaJogos() {
         
         // Ordenar jogos: pendentes primeiro, depois finalizados
         const jogosOrdenados = jogosPorCategoria[categoria].sort((a, b) => {
-            const resultadoA = resultados.find(r => r.jogoId === a.id);
-            const resultadoB = resultados.find(r => r.jogoId === b.id);
+            const resultadoA = db.getResultados().find(r => r.jogoId === a.id);
+            const resultadoB = db.getResultados().find(r => r.jogoId === b.id);
             const statusA = resultadoA ? 'finalizado' : 'pendente';
             const statusB = resultadoB ? 'finalizado' : 'pendente';
             
@@ -394,7 +417,7 @@ function atualizarTabelaJogos() {
         });
         
         jogosOrdenados.forEach(jogo => {
-            const resultado = resultados.find(r => r.jogoId === jogo.id);
+            const resultado = db.getResultados().find(r => r.jogoId === jogo.id);
             const statusClass = resultado ? 'status-finalizado' : 'status-pendente';
             const statusText = resultado ? 'Finalizado' : 'Pendente';
             
@@ -489,11 +512,14 @@ function atualizarJogosPendentes() {
     const filtroData = document.getElementById('filtro-data-resultados')?.value || '';
     const filtroNome = document.getElementById('filtro-nome-resultados')?.value.toLowerCase() || '';
     
-    let jogosPendentes = jogos.filter(jogo => 
-        !resultados.some(r => r.jogoId === jogo.id)
+    // Limpar jogos órfãos antes de exibir
+    limparJogosOrfaos();
+    
+    let jogosPendentes = db.getJogos().filter(jogo => 
+        !db.getResultados().some(r => r.jogoId === jogo.id)
     );
     
-    let jogosFinalizados = resultados.slice();
+    let jogosFinalizados = db.getResultados().slice();
     
     // Filtrar por categoria se selecionada
     if (filtroCategoria) {
