@@ -1,9 +1,11 @@
-// Sistema de Banco de Dados Local para Torneio de Badminton
-// Utiliza localStorage para persistência de dados
+// Sistema de Banco de Dados com Supabase para Torneio de Badminton
+// Migrado do localStorage para Supabase PostgreSQL
 
 class BadmintonDatabase {
     constructor() {
-        this.keys = {
+        this.supabase = null;
+        this.isOnline = false;
+        this.localBackup = {
             jogadores: 'badminton_jogadores',
             categorias: 'badminton_categorias',
             jogos: 'badminton_jogos',
@@ -14,281 +16,836 @@ class BadmintonDatabase {
         this.initializeDatabase();
     }
 
-    // Inicializa o banco de dados com estruturas padrão
-    initializeDatabase() {
-        if (!this.getData('jogadores')) {
-            this.saveData('jogadores', []);
+    // Inicializa o banco de dados
+    async initializeDatabase() {
+        try {
+            // Aguardar a configuração do Supabase
+            await this.waitForSupabase();
+            
+            if (this.supabase) {
+                this.isOnline = true;
+                console.log('✅ Banco de dados Supabase inicializado');
+                
+                // Criar tabelas se não existirem
+                await this.createTablesIfNotExist();
+                
+                // Migrar dados do localStorage se existirem
+                await this.migrateFromLocalStorage();
+            } else {
+                console.warn('⚠️ Supabase não disponível, usando localStorage como fallback');
+                this.isOnline = false;
+            }
+        } catch (error) {
+            console.error('❌ Erro ao inicializar banco:', error);
+            this.isOnline = false;
         }
-        if (!this.getData('categorias')) {
-            this.saveData('categorias', []);
+    }
+
+    // Aguardar o Supabase estar disponível
+    async waitForSupabase() {
+        let attempts = 0;
+        const maxAttempts = 10;
+        
+        while (attempts < maxAttempts) {
+            if (window.supabaseConfig && window.supabaseConfig.getClient()) {
+                this.supabase = window.supabaseConfig.getClient();
+                return;
+            }
+            await new Promise(resolve => setTimeout(resolve, 100));
+            attempts++;
         }
-        if (!this.getData('jogos')) {
-            this.saveData('jogos', []);
+    }
+
+    // Criar tabelas no Supabase se não existirem
+    async createTablesIfNotExist() {
+        try {
+            // As tabelas serão criadas via SQL no painel do Supabase
+            // Por enquanto, apenas verificamos se conseguimos acessar
+            const { data, error } = await this.supabase.from('jogadores').select('count').limit(1);
+            
+            if (error && error.code === 'PGRST116') {
+                console.log('📋 Tabelas precisam ser criadas no Supabase. Veja o console para os comandos SQL.');
+                this.showCreateTableSQL();
+            }
+        } catch (error) {
+            console.error('Erro ao verificar tabelas:', error);
         }
-        if (!this.getData('resultados')) {
-            this.saveData('resultados', []);
+    }
+
+    // Mostrar comandos SQL para criar tabelas
+    showCreateTableSQL() {
+        const sql = `
+-- Execute estes comandos no SQL Editor do Supabase:
+
+-- Tabela de jogadores
+CREATE TABLE IF NOT EXISTS jogadores (
+    id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+    nome TEXT NOT NULL,
+    categoria TEXT NOT NULL,
+    data_cadastro TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    ativo BOOLEAN DEFAULT true,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+-- Tabela de categorias
+CREATE TABLE IF NOT EXISTS categorias (
+    id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+    nome TEXT NOT NULL UNIQUE,
+    data_criacao TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    ativa BOOLEAN DEFAULT true,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+-- Tabela de jogos
+CREATE TABLE IF NOT EXISTS jogos (
+    id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+    jogador1 TEXT NOT NULL,
+    jogador2 TEXT NOT NULL,
+    categoria TEXT NOT NULL,
+    status TEXT DEFAULT 'pendente' CHECK (status IN ('pendente', 'em_andamento', 'finalizado')),
+    resultado JSONB,
+    data_criacao TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    data_inicio TIMESTAMP WITH TIME ZONE,
+    data_fim TIMESTAMP WITH TIME ZONE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+-- Tabela de resultados
+CREATE TABLE IF NOT EXISTS resultados (
+    id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+    jogo_id UUID REFERENCES jogos(id),
+    dados JSONB NOT NULL,
+    timestamp TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+-- Tabela de histórico
+CREATE TABLE IF NOT EXISTS historico (
+    id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+    tipo TEXT NOT NULL,
+    jogo_id UUID,
+    dados JSONB,
+    timestamp TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+-- Tabela de configurações
+CREATE TABLE IF NOT EXISTS configuracoes (
+    id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+    chave TEXT NOT NULL UNIQUE,
+    valor JSONB NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+-- Inserir configurações padrão
+INSERT INTO configuracoes (chave, valor) VALUES 
+('torneio_config', '{
+    "torneioAtivo": false,
+    "dataInicio": null,
+    "dataFim": null,
+    "nomeEvento": "Torneio de Badminton"
+}'::jsonb)
+ON CONFLICT (chave) DO NOTHING;
+
+-- Habilitar RLS (Row Level Security)
+ALTER TABLE jogadores ENABLE ROW LEVEL SECURITY;
+ALTER TABLE categorias ENABLE ROW LEVEL SECURITY;
+ALTER TABLE jogos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE resultados ENABLE ROW LEVEL SECURITY;
+ALTER TABLE historico ENABLE ROW LEVEL SECURITY;
+ALTER TABLE configuracoes ENABLE ROW LEVEL SECURITY;
+
+-- Políticas de acesso (permitir tudo por enquanto)
+CREATE POLICY "Permitir tudo para jogadores" ON jogadores FOR ALL USING (true);
+CREATE POLICY "Permitir tudo para categorias" ON categorias FOR ALL USING (true);
+CREATE POLICY "Permitir tudo para jogos" ON jogos FOR ALL USING (true);
+CREATE POLICY "Permitir tudo para resultados" ON resultados FOR ALL USING (true);
+CREATE POLICY "Permitir tudo para historico" ON historico FOR ALL USING (true);
+CREATE POLICY "Permitir tudo para configuracoes" ON configuracoes FOR ALL USING (true);
+        `;
+        
+        console.log(sql);
+        alert('📋 Comandos SQL para criar tabelas foram exibidos no console. Copie e execute no SQL Editor do Supabase.');
+    }
+
+    // Migrar dados do localStorage para Supabase
+    async migrateFromLocalStorage() {
+        try {
+            const localData = {
+                jogadores: this.getLocalData('jogadores'),
+                categorias: this.getLocalData('categorias'),
+                jogos: this.getLocalData('jogos'),
+                resultados: this.getLocalData('resultados'),
+                historico: this.getLocalData('historico')
+            };
+
+            let hasMigration = false;
+            
+            for (const [table, data] of Object.entries(localData)) {
+                if (data && data.length > 0) {
+                    console.log(`🔄 Migrando ${data.length} registros de ${table}...`);
+                    hasMigration = true;
+                    
+                    // Migrar dados para Supabase
+                    for (const item of data) {
+                        await this.migrateItem(table, item);
+                    }
+                }
+            }
+            
+            if (hasMigration) {
+                console.log('✅ Migração concluída! Dados do localStorage foram transferidos para Supabase.');
+            }
+        } catch (error) {
+            console.error('❌ Erro na migração:', error);
         }
-        if (!this.getData('historico')) {
-            this.saveData('historico', []);
-        }
-        if (!this.getData('configuracoes')) {
-            this.saveData('configuracoes', {
-                torneioAtivo: false,
-                dataInicio: null,
-                dataFim: null,
-                nomeEvento: 'Torneio de Badminton'
-            });
+    }
+
+    // Migrar um item específico
+    async migrateItem(table, item) {
+        try {
+            // Remover o ID antigo e deixar o Supabase gerar um novo UUID
+            const { id, ...itemData } = item;
+            
+            if (table === 'jogos') {
+                // Ajustar campos para o formato do Supabase
+                itemData.data_criacao = item.dataCriacao;
+                itemData.data_inicio = item.dataInicio;
+                itemData.data_fim = item.dataFim;
+                delete itemData.dataCriacao;
+                delete itemData.dataInicio;
+                delete itemData.dataFim;
+            }
+            
+            const { error } = await this.supabase
+                .from(table)
+                .insert(itemData);
+                
+            if (error) {
+                console.error(`Erro ao migrar item de ${table}:`, error);
+            }
+        } catch (error) {
+            console.error(`Erro na migração do item:`, error);
         }
     }
 
     // Operações básicas de dados
-    getData(table) {
+    getLocalData(table) {
         try {
-            const data = localStorage.getItem(this.keys[table]);
+            const data = localStorage.getItem(this.localBackup[table]);
             return data ? JSON.parse(data) : null;
         } catch (error) {
-            console.error(`Erro ao carregar dados da tabela ${table}:`, error);
+            console.error(`Erro ao carregar dados locais de ${table}:`, error);
             return null;
         }
     }
 
-    saveData(table, data) {
+    saveLocalData(table, data) {
         try {
-            localStorage.setItem(this.keys[table], JSON.stringify(data));
+            localStorage.setItem(this.localBackup[table], JSON.stringify(data));
             return true;
         } catch (error) {
-            console.error(`Erro ao salvar dados na tabela ${table}:`, error);
+            console.error(`Erro ao salvar dados locais de ${table}:`, error);
             return false;
         }
     }
 
     // CRUD para Jogadores
-    getJogadores() {
-        return this.getData('jogadores') || [];
-    }
-
-    addJogador(jogador) {
-        const jogadores = this.getJogadores();
-        const novoJogador = {
-            id: Date.now().toString(),
-            nome: jogador.nome,
-            categoria: jogador.categoria,
-            dataCadastro: new Date().toISOString(),
-            ativo: true
-        };
-        jogadores.push(novoJogador);
-        return this.saveData('jogadores', jogadores) ? novoJogador : null;
-    }
-
-    updateJogador(id, dadosAtualizados) {
-        const jogadores = this.getJogadores();
-        const index = jogadores.findIndex(j => j.id === id);
-        if (index !== -1) {
-            jogadores[index] = { ...jogadores[index], ...dadosAtualizados };
-            return this.saveData('jogadores', jogadores);
+    async getJogadores() {
+        try {
+            if (this.isOnline && this.supabase) {
+                const { data, error } = await this.supabase
+                    .from('jogadores')
+                    .select('*')
+                    .order('created_at', { ascending: false });
+                    
+                if (error) throw error;
+                return data || [];
+            } else {
+                return this.getLocalData('jogadores') || [];
+            }
+        } catch (error) {
+            console.error('Erro ao buscar jogadores:', error);
+            return this.getLocalData('jogadores') || [];
         }
-        return false;
     }
 
-    removeJogador(id) {
-        const jogadores = this.getJogadores();
-        const novaLista = jogadores.filter(j => j.id !== id);
-        return this.saveData('jogadores', novaLista);
+    async addJogador(jogador) {
+        try {
+            const novoJogador = {
+                nome: jogador.nome,
+                categoria: jogador.categoria,
+                data_cadastro: new Date().toISOString(),
+                ativo: true
+            };
+
+            if (this.isOnline && this.supabase) {
+                const { data, error } = await this.supabase
+                    .from('jogadores')
+                    .insert(novoJogador)
+                    .select()
+                    .single();
+                    
+                if (error) throw error;
+                
+                // Backup local
+                const jogadores = await this.getJogadores();
+                this.saveLocalData('jogadores', jogadores);
+                
+                return data;
+            } else {
+                // Fallback para localStorage
+                const jogadores = this.getLocalData('jogadores') || [];
+                const jogadorLocal = {
+                    id: Date.now().toString(),
+                    ...novoJogador,
+                    dataCadastro: novoJogador.data_cadastro
+                };
+                jogadores.push(jogadorLocal);
+                this.saveLocalData('jogadores', jogadores);
+                return jogadorLocal;
+            }
+        } catch (error) {
+            console.error('Erro ao adicionar jogador:', error);
+            return null;
+        }
+    }
+
+    async updateJogador(id, dadosAtualizados) {
+        try {
+            if (this.isOnline && this.supabase) {
+                const { data, error } = await this.supabase
+                    .from('jogadores')
+                    .update(dadosAtualizados)
+                    .eq('id', id)
+                    .select()
+                    .single();
+                    
+                if (error) throw error;
+                
+                // Backup local
+                const jogadores = await this.getJogadores();
+                this.saveLocalData('jogadores', jogadores);
+                
+                return true;
+            } else {
+                // Fallback para localStorage
+                const jogadores = this.getLocalData('jogadores') || [];
+                const index = jogadores.findIndex(j => j.id === id);
+                if (index !== -1) {
+                    jogadores[index] = { ...jogadores[index], ...dadosAtualizados };
+                    return this.saveLocalData('jogadores', jogadores);
+                }
+                return false;
+            }
+        } catch (error) {
+            console.error('Erro ao atualizar jogador:', error);
+            return false;
+        }
+    }
+
+    async removeJogador(id) {
+        try {
+            if (this.isOnline && this.supabase) {
+                const { error } = await this.supabase
+                    .from('jogadores')
+                    .delete()
+                    .eq('id', id);
+                    
+                if (error) throw error;
+                
+                // Backup local
+                const jogadores = await this.getJogadores();
+                this.saveLocalData('jogadores', jogadores);
+                
+                return true;
+            } else {
+                // Fallback para localStorage
+                const jogadores = this.getLocalData('jogadores') || [];
+                const novaLista = jogadores.filter(j => j.id !== id);
+                return this.saveLocalData('jogadores', novaLista);
+            }
+        } catch (error) {
+            console.error('Erro ao remover jogador:', error);
+            return false;
+        }
     }
 
     // CRUD para Categorias
-    getCategorias() {
-        return this.getData('categorias') || [];
-    }
-
-    addCategoria(categoria) {
-        const categorias = this.getCategorias();
-        const novaCategoria = {
-            id: Date.now().toString(),
-            nome: categoria.nome,
-            dataCriacao: new Date().toISOString(),
-            ativa: true
-        };
-        categorias.push(novaCategoria);
-        return this.saveData('categorias', categorias) ? novaCategoria : null;
-    }
-
-    updateCategoria(id, dadosAtualizados) {
-        const categorias = this.getCategorias();
-        const index = categorias.findIndex(c => c.id === id);
-        if (index !== -1) {
-            categorias[index] = { ...categorias[index], ...dadosAtualizados };
-            return this.saveData('categorias', categorias);
+    async getCategorias() {
+        try {
+            if (this.isOnline && this.supabase) {
+                const { data, error } = await this.supabase
+                    .from('categorias')
+                    .select('*')
+                    .order('created_at', { ascending: false });
+                    
+                if (error) throw error;
+                return data || [];
+            } else {
+                return this.getLocalData('categorias') || [];
+            }
+        } catch (error) {
+            console.error('Erro ao buscar categorias:', error);
+            return this.getLocalData('categorias') || [];
         }
-        return false;
     }
 
-    removeCategoria(id) {
-        const categorias = this.getCategorias();
-        const novaLista = categorias.filter(c => c.id !== id);
-        return this.saveData('categorias', novaLista);
+    async addCategoria(categoria) {
+        try {
+            const novaCategoria = {
+                nome: categoria.nome,
+                data_criacao: new Date().toISOString(),
+                ativa: true
+            };
+
+            if (this.isOnline && this.supabase) {
+                const { data, error } = await this.supabase
+                    .from('categorias')
+                    .insert(novaCategoria)
+                    .select()
+                    .single();
+                    
+                if (error) throw error;
+                
+                // Backup local
+                const categorias = await this.getCategorias();
+                this.saveLocalData('categorias', categorias);
+                
+                return data;
+            } else {
+                // Fallback para localStorage
+                const categorias = this.getLocalData('categorias') || [];
+                const categoriaLocal = {
+                    id: Date.now().toString(),
+                    ...novaCategoria,
+                    dataCriacao: novaCategoria.data_criacao
+                };
+                categorias.push(categoriaLocal);
+                this.saveLocalData('categorias', categorias);
+                return categoriaLocal;
+            }
+        } catch (error) {
+            console.error('Erro ao adicionar categoria:', error);
+            return null;
+        }
+    }
+
+    async updateCategoria(id, dadosAtualizados) {
+        try {
+            if (this.isOnline && this.supabase) {
+                const { data, error } = await this.supabase
+                    .from('categorias')
+                    .update(dadosAtualizados)
+                    .eq('id', id)
+                    .select()
+                    .single();
+                    
+                if (error) throw error;
+                return true;
+            } else {
+                const categorias = this.getLocalData('categorias') || [];
+                const index = categorias.findIndex(c => c.id === id);
+                if (index !== -1) {
+                    categorias[index] = { ...categorias[index], ...dadosAtualizados };
+                    return this.saveLocalData('categorias', categorias);
+                }
+                return false;
+            }
+        } catch (error) {
+            console.error('Erro ao atualizar categoria:', error);
+            return false;
+        }
+    }
+
+    async removeCategoria(id) {
+        try {
+            if (this.isOnline && this.supabase) {
+                const { error } = await this.supabase
+                    .from('categorias')
+                    .delete()
+                    .eq('id', id);
+                    
+                if (error) throw error;
+                return true;
+            } else {
+                const categorias = this.getLocalData('categorias') || [];
+                const novaLista = categorias.filter(c => c.id !== id);
+                return this.saveLocalData('categorias', novaLista);
+            }
+        } catch (error) {
+            console.error('Erro ao remover categoria:', error);
+            return false;
+        }
     }
 
     // CRUD para Jogos
-    getJogos() {
-        return this.getData('jogos') || [];
-    }
-
-    addJogo(jogo) {
-        const jogos = this.getJogos();
-        const novoJogo = {
-            id: Date.now().toString(),
-            jogador1: jogo.jogador1,
-            jogador2: jogo.jogador2,
-            categoria: jogo.categoria,
-            status: 'pendente', // pendente, em_andamento, finalizado
-            resultado: null,
-            dataCriacao: new Date().toISOString(),
-            dataInicio: null,
-            dataFim: null
-        };
-        jogos.push(novoJogo);
-        return this.saveData('jogos', jogos) ? novoJogo : null;
-    }
-
-    updateJogo(id, dadosAtualizados) {
-        const jogos = this.getJogos();
-        const index = jogos.findIndex(j => j.id === id);
-        if (index !== -1) {
-            jogos[index] = { ...jogos[index], ...dadosAtualizados };
-            return this.saveData('jogos', jogos);
+    async getJogos() {
+        try {
+            if (this.isOnline && this.supabase) {
+                const { data, error } = await this.supabase
+                    .from('jogos')
+                    .select('*')
+                    .order('created_at', { ascending: false });
+                    
+                if (error) throw error;
+                return data || [];
+            } else {
+                return this.getLocalData('jogos') || [];
+            }
+        } catch (error) {
+            console.error('Erro ao buscar jogos:', error);
+            return this.getLocalData('jogos') || [];
         }
-        return false;
     }
 
-    finalizarJogo(id, resultado) {
-        const jogo = this.getJogos().find(j => j.id === id);
-        if (jogo) {
+    async addJogo(jogo) {
+        try {
+            const novoJogo = {
+                jogador1: jogo.jogador1,
+                jogador2: jogo.jogador2,
+                categoria: jogo.categoria,
+                status: 'pendente',
+                resultado: null,
+                data_criacao: new Date().toISOString(),
+                data_inicio: null,
+                data_fim: null
+            };
+
+            if (this.isOnline && this.supabase) {
+                const { data, error } = await this.supabase
+                    .from('jogos')
+                    .insert(novoJogo)
+                    .select()
+                    .single();
+                    
+                if (error) throw error;
+                return data;
+            } else {
+                const jogos = this.getLocalData('jogos') || [];
+                const jogoLocal = {
+                    id: Date.now().toString(),
+                    ...novoJogo,
+                    dataCriacao: novoJogo.data_criacao,
+                    dataInicio: novoJogo.data_inicio,
+                    dataFim: novoJogo.data_fim
+                };
+                jogos.push(jogoLocal);
+                this.saveLocalData('jogos', jogos);
+                return jogoLocal;
+            }
+        } catch (error) {
+            console.error('Erro ao adicionar jogo:', error);
+            return null;
+        }
+    }
+
+    async updateJogo(id, dadosAtualizados) {
+        try {
+            if (this.isOnline && this.supabase) {
+                const { data, error } = await this.supabase
+                    .from('jogos')
+                    .update(dadosAtualizados)
+                    .eq('id', id)
+                    .select()
+                    .single();
+                    
+                if (error) throw error;
+                return true;
+            } else {
+                const jogos = this.getLocalData('jogos') || [];
+                const index = jogos.findIndex(j => j.id === id);
+                if (index !== -1) {
+                    jogos[index] = { ...jogos[index], ...dadosAtualizados };
+                    return this.saveLocalData('jogos', jogos);
+                }
+                return false;
+            }
+        } catch (error) {
+            console.error('Erro ao atualizar jogo:', error);
+            return false;
+        }
+    }
+
+    async finalizarJogo(id, resultado) {
+        try {
             const dadosAtualizados = {
                 status: 'finalizado',
                 resultado: resultado,
-                dataFim: new Date().toISOString()
+                data_fim: new Date().toISOString()
             };
             
-            // Atualiza o jogo
-            const sucesso = this.updateJogo(id, dadosAtualizados);
+            const sucesso = await this.updateJogo(id, dadosAtualizados);
             
-            // Adiciona ao histórico
             if (sucesso) {
-                this.addHistorico({
+                await this.addHistorico({
                     tipo: 'jogo_finalizado',
-                    jogoId: id,
-                    dados: { ...jogo, ...dadosAtualizados }
+                    jogo_id: id,
+                    dados: dadosAtualizados
                 });
             }
             
             return sucesso;
+        } catch (error) {
+            console.error('Erro ao finalizar jogo:', error);
+            return false;
         }
-        return false;
     }
 
     // CRUD para Resultados
-    getResultados() {
-        return this.getData('resultados') || [];
-    }
-
-    addResultado(resultado) {
-        const resultados = this.getResultados();
-        const novoResultado = {
-            id: Date.now().toString(),
-            timestamp: new Date().toISOString(),
-            ...resultado
-        };
-        resultados.push(novoResultado);
-        
-        // Também finalizar o jogo correspondente
-        if (resultado.jogoId) {
-            this.finalizarJogo(resultado.jogoId, resultado);
+    async getResultados() {
+        try {
+            if (this.isOnline && this.supabase) {
+                const { data, error } = await this.supabase
+                    .from('resultados')
+                    .select('*')
+                    .order('created_at', { ascending: false });
+                    
+                if (error) throw error;
+                return data || [];
+            } else {
+                return this.getLocalData('resultados') || [];
+            }
+        } catch (error) {
+            console.error('Erro ao buscar resultados:', error);
+            return this.getLocalData('resultados') || [];
         }
-        
-        return this.saveData('resultados', resultados) ? novoResultado : null;
     }
 
-    updateResultado(id, dadosAtualizados) {
-        const resultados = this.getResultados();
-        const index = resultados.findIndex(r => r.id === id);
-        if (index !== -1) {
-            resultados[index] = { ...resultados[index], ...dadosAtualizados };
-            return this.saveData('resultados', resultados);
+    async addResultado(resultado) {
+        try {
+            const novoResultado = {
+                jogo_id: resultado.jogoId,
+                dados: resultado,
+                timestamp: new Date().toISOString()
+            };
+
+            if (this.isOnline && this.supabase) {
+                const { data, error } = await this.supabase
+                    .from('resultados')
+                    .insert(novoResultado)
+                    .select()
+                    .single();
+                    
+                if (error) throw error;
+                
+                // Finalizar o jogo correspondente
+                if (resultado.jogoId) {
+                    await this.finalizarJogo(resultado.jogoId, resultado);
+                }
+                
+                return data;
+            } else {
+                const resultados = this.getLocalData('resultados') || [];
+                const resultadoLocal = {
+                    id: Date.now().toString(),
+                    ...novoResultado,
+                    jogoId: resultado.jogoId
+                };
+                resultados.push(resultadoLocal);
+                this.saveLocalData('resultados', resultados);
+                
+                if (resultado.jogoId) {
+                    await this.finalizarJogo(resultado.jogoId, resultado);
+                }
+                
+                return resultadoLocal;
+            }
+        } catch (error) {
+            console.error('Erro ao adicionar resultado:', error);
+            return null;
         }
-        return false;
     }
 
-    removeResultado(id) {
-        const resultados = this.getResultados();
-        const novaLista = resultados.filter(r => r.id !== id);
-        return this.saveData('resultados', novaLista);
+    async updateResultado(id, dadosAtualizados) {
+        try {
+            if (this.isOnline && this.supabase) {
+                const { data, error } = await this.supabase
+                    .from('resultados')
+                    .update(dadosAtualizados)
+                    .eq('id', id)
+                    .select()
+                    .single();
+                    
+                if (error) throw error;
+                return true;
+            } else {
+                const resultados = this.getLocalData('resultados') || [];
+                const index = resultados.findIndex(r => r.id === id);
+                if (index !== -1) {
+                    resultados[index] = { ...resultados[index], ...dadosAtualizados };
+                    return this.saveLocalData('resultados', resultados);
+                }
+                return false;
+            }
+        } catch (error) {
+            console.error('Erro ao atualizar resultado:', error);
+            return false;
+        }
+    }
+
+    async removeResultado(id) {
+        try {
+            if (this.isOnline && this.supabase) {
+                const { error } = await this.supabase
+                    .from('resultados')
+                    .delete()
+                    .eq('id', id);
+                    
+                if (error) throw error;
+                return true;
+            } else {
+                const resultados = this.getLocalData('resultados') || [];
+                const novaLista = resultados.filter(r => r.id !== id);
+                return this.saveLocalData('resultados', novaLista);
+            }
+        } catch (error) {
+            console.error('Erro ao remover resultado:', error);
+            return false;
+        }
     }
 
     // CRUD para Histórico
-    getHistorico() {
-        return this.getData('historico') || [];
+    async getHistorico() {
+        try {
+            if (this.isOnline && this.supabase) {
+                const { data, error } = await this.supabase
+                    .from('historico')
+                    .select('*')
+                    .order('created_at', { ascending: false });
+                    
+                if (error) throw error;
+                return data || [];
+            } else {
+                return this.getLocalData('historico') || [];
+            }
+        } catch (error) {
+            console.error('Erro ao buscar histórico:', error);
+            return this.getLocalData('historico') || [];
+        }
     }
 
-    addHistorico(entrada) {
-        const historico = this.getHistorico();
-        const novaEntrada = {
-            id: Date.now().toString(),
-            timestamp: new Date().toISOString(),
-            ...entrada
-        };
-        historico.push(novaEntrada);
-        return this.saveData('historico', historico);
+    async addHistorico(entrada) {
+        try {
+            const novaEntrada = {
+                tipo: entrada.tipo,
+                jogo_id: entrada.jogo_id,
+                dados: entrada.dados,
+                timestamp: new Date().toISOString()
+            };
+
+            if (this.isOnline && this.supabase) {
+                const { data, error } = await this.supabase
+                    .from('historico')
+                    .insert(novaEntrada)
+                    .select()
+                    .single();
+                    
+                if (error) throw error;
+                return data;
+            } else {
+                const historico = this.getLocalData('historico') || [];
+                const entradaLocal = {
+                    id: Date.now().toString(),
+                    ...novaEntrada
+                };
+                historico.push(entradaLocal);
+                this.saveLocalData('historico', historico);
+                return entradaLocal;
+            }
+        } catch (error) {
+            console.error('Erro ao adicionar histórico:', error);
+            return null;
+        }
     }
 
     // Configurações
-    getConfiguracoes() {
-        return this.getData('configuracoes') || {};
+    async getConfiguracoes() {
+        try {
+            if (this.isOnline && this.supabase) {
+                const { data, error } = await this.supabase
+                    .from('configuracoes')
+                    .select('valor')
+                    .eq('chave', 'torneio_config')
+                    .single();
+                    
+                if (error) throw error;
+                return data?.valor || {};
+            } else {
+                return this.getLocalData('configuracoes') || {};
+            }
+        } catch (error) {
+            console.error('Erro ao buscar configurações:', error);
+            return this.getLocalData('configuracoes') || {};
+        }
     }
 
-    updateConfiguracoes(novasConfiguracoes) {
-        const configuracoes = this.getConfiguracoes();
-        const configuracoesAtualizadas = { ...configuracoes, ...novasConfiguracoes };
-        return this.saveData('configuracoes', configuracoesAtualizadas);
+    async updateConfiguracoes(novasConfiguracoes) {
+        try {
+            if (this.isOnline && this.supabase) {
+                const { data, error } = await this.supabase
+                    .from('configuracoes')
+                    .update({ 
+                        valor: novasConfiguracoes,
+                        updated_at: new Date().toISOString()
+                    })
+                    .eq('chave', 'torneio_config')
+                    .select()
+                    .single();
+                    
+                if (error) throw error;
+                return true;
+            } else {
+                return this.saveLocalData('configuracoes', novasConfiguracoes);
+            }
+        } catch (error) {
+            console.error('Erro ao atualizar configurações:', error);
+            return false;
+        }
     }
 
     // Métodos de consulta avançada
-    getJogosPorCategoria(categoria) {
-        return this.getJogos().filter(jogo => jogo.categoria === categoria);
+    async getJogosPorCategoria(categoria) {
+        const jogos = await this.getJogos();
+        return jogos.filter(jogo => jogo.categoria === categoria);
     }
 
-    getJogosPorStatus(status) {
-        return this.getJogos().filter(jogo => jogo.status === status);
+    async getJogosPorStatus(status) {
+        const jogos = await this.getJogos();
+        return jogos.filter(jogo => jogo.status === status);
     }
 
-    getJogadoresPorCategoria(categoria) {
-        return this.getJogadores().filter(jogador => jogador.categoria === categoria && jogador.ativo);
+    async getJogadoresPorCategoria(categoria) {
+        const jogadores = await this.getJogadores();
+        return jogadores.filter(jogador => jogador.categoria === categoria && jogador.ativo);
     }
 
     // Métodos de backup e restauração
-    exportarDados() {
-        const dados = {
-            jogadores: this.getJogadores(),
-            categorias: this.getCategorias(),
-            jogos: this.getJogos(),
-            historico: this.getHistorico(),
-            configuracoes: this.getConfiguracoes(),
-            dataExportacao: new Date().toISOString()
-        };
-        return JSON.stringify(dados, null, 2);
+    async exportarDados() {
+        try {
+            const dados = {
+                jogadores: await this.getJogadores(),
+                categorias: await this.getCategorias(),
+                jogos: await this.getJogos(),
+                resultados: await this.getResultados(),
+                historico: await this.getHistorico(),
+                configuracoes: await this.getConfiguracoes(),
+                dataExportacao: new Date().toISOString()
+            };
+            return JSON.stringify(dados, null, 2);
+        } catch (error) {
+            console.error('Erro ao exportar dados:', error);
+            return null;
+        }
     }
 
-    importarDados(dadosJson) {
+    async importarDados(dadosJson) {
         try {
             const dados = JSON.parse(dadosJson);
             
-            if (dados.jogadores) this.saveData('jogadores', dados.jogadores);
-            if (dados.categorias) this.saveData('categorias', dados.categorias);
-            if (dados.jogos) this.saveData('jogos', dados.jogos);
-            if (dados.historico) this.saveData('historico', dados.historico);
-            if (dados.configuracoes) this.saveData('configuracoes', dados.configuracoes);
-            
-            return true;
+            // Implementar importação para Supabase
+            console.log('Importação de dados ainda não implementada para Supabase');
+            return false;
         } catch (error) {
             console.error('Erro ao importar dados:', error);
             return false;
@@ -296,11 +853,37 @@ class BadmintonDatabase {
     }
 
     // Limpar todos os dados
-    limparTodosDados() {
-        Object.values(this.keys).forEach(key => {
-            localStorage.removeItem(key);
-        });
-        this.initializeDatabase();
+    async limparTodosDados() {
+        try {
+            if (this.isOnline && this.supabase) {
+                // Limpar tabelas do Supabase
+                await this.supabase.from('resultados').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+                await this.supabase.from('historico').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+                await this.supabase.from('jogos').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+                await this.supabase.from('jogadores').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+                await this.supabase.from('categorias').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+            }
+            
+            // Limpar localStorage também
+            Object.values(this.localBackup).forEach(key => {
+                localStorage.removeItem(key);
+            });
+            
+            console.log('✅ Todos os dados foram limpos');
+            return true;
+        } catch (error) {
+            console.error('Erro ao limpar dados:', error);
+            return false;
+        }
+    }
+
+    // Status da conexão
+    getStatus() {
+        return {
+            online: this.isOnline,
+            supabaseConnected: !!this.supabase,
+            hasLocalBackup: !!this.getLocalData('jogadores')
+        };
     }
 }
 
