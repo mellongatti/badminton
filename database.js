@@ -29,8 +29,9 @@ class BadmintonDatabase {
                 // Criar tabelas se não existirem
                 await this.createTablesIfNotExist();
                 
-                // Migrar dados do localStorage se existirem
-                await this.migrateFromLocalStorage();
+                // Migração automática desabilitada - aplicação inicia limpa
+                // Para migrar dados manualmente, use: await db.migrateFromLocalStorage();
+                console.log('✅ Aplicação iniciada sem dados de teste - pronta para novos cadastros');
             } else {
                 console.warn('⚠️ Supabase não disponível, usando localStorage como fallback');
                 this.isOnline = false;
@@ -262,11 +263,14 @@ CREATE POLICY "Permitir tudo para configuracoes" ON configuracoes FOR ALL USING 
                 if (error) throw error;
                 return data || [];
             } else {
-                return this.getLocalData('jogadores') || [];
+                // Retorna array vazio quando offline - sem fallback para localStorage
+                console.log('📱 Modo offline: nenhum jogador disponível');
+                return [];
             }
         } catch (error) {
             console.error('Erro ao buscar jogadores:', error);
-            return this.getLocalData('jogadores') || [];
+            // Retorna array vazio em caso de erro - sem fallback para localStorage
+            return [];
         }
     }
 
@@ -383,11 +387,12 @@ CREATE POLICY "Permitir tudo para configuracoes" ON configuracoes FOR ALL USING 
                 if (error) throw error;
                 return data || [];
             } else {
-                return this.getLocalData('categorias') || [];
+                console.log('📱 Modo offline: nenhuma categoria disponível');
+                return [];
             }
         } catch (error) {
             console.error('Erro ao buscar categorias:', error);
-            return this.getLocalData('categorias') || [];
+            return [];
         }
     }
 
@@ -491,11 +496,12 @@ CREATE POLICY "Permitir tudo para configuracoes" ON configuracoes FOR ALL USING 
                 if (error) throw error;
                 return data || [];
             } else {
-                return this.getLocalData('jogos') || [];
+                console.log('📱 Modo offline: nenhum jogo disponível');
+                return [];
             }
         } catch (error) {
             console.error('Erro ao buscar jogos:', error);
-            return this.getLocalData('jogos') || [];
+            return [];
         }
     }
 
@@ -592,6 +598,33 @@ CREATE POLICY "Permitir tudo para configuracoes" ON configuracoes FOR ALL USING 
         }
     }
 
+    async removeJogo(id) {
+        try {
+            if (this.isOnline && this.supabase) {
+                const { error } = await this.supabase
+                    .from('jogos')
+                    .delete()
+                    .eq('id', id);
+                    
+                if (error) throw error;
+                
+                // Backup local
+                const jogos = await this.getJogos();
+                this.saveLocalData('jogos', jogos);
+                
+                return true;
+            } else {
+                // Fallback para localStorage
+                const jogos = this.getLocalData('jogos') || [];
+                const novaLista = jogos.filter(j => j.id !== id);
+                return this.saveLocalData('jogos', novaLista);
+            }
+        } catch (error) {
+            console.error('Erro ao remover jogo:', error);
+            return false;
+        }
+    }
+
     // CRUD para Resultados
     async getResultados() {
         try {
@@ -604,11 +637,12 @@ CREATE POLICY "Permitir tudo para configuracoes" ON configuracoes FOR ALL USING 
                 if (error) throw error;
                 return data || [];
             } else {
-                return this.getLocalData('resultados') || [];
+                console.log('📱 Modo offline: nenhum resultado disponível');
+                return [];
             }
         } catch (error) {
             console.error('Erro ao buscar resultados:', error);
-            return this.getLocalData('resultados') || [];
+            return [];
         }
     }
 
@@ -717,11 +751,12 @@ CREATE POLICY "Permitir tudo para configuracoes" ON configuracoes FOR ALL USING 
                 if (error) throw error;
                 return data || [];
             } else {
-                return this.getLocalData('historico') || [];
+                console.log('📱 Modo offline: nenhum histórico disponível');
+                return [];
             }
         } catch (error) {
             console.error('Erro ao buscar histórico:', error);
-            return this.getLocalData('historico') || [];
+            return [];
         }
     }
 
@@ -772,11 +807,12 @@ CREATE POLICY "Permitir tudo para configuracoes" ON configuracoes FOR ALL USING 
                 if (error) throw error;
                 return data?.valor || {};
             } else {
-                return this.getLocalData('configuracoes') || {};
+                console.log('📱 Modo offline: configurações padrão');
+                return {};
             }
         } catch (error) {
             console.error('Erro ao buscar configurações:', error);
-            return this.getLocalData('configuracoes') || {};
+            return {};
         }
     }
 

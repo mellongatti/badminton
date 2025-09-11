@@ -195,14 +195,18 @@ function atualizarListaJogadores() {
 async function removerJogador(id) {
     if (confirm('Tem certeza que deseja remover este jogador?')) {
         try {
-            // Verificar se o jogador tem jogos associados
-            const jogador = jogadores.find(j => j.id === id);
+            // Buscar dados atualizados do banco
+            const jogadoresDB = await db.getJogadores();
+            const jogosDB = await db.getJogos();
+            
+            // Verificar se o jogador existe
+            const jogador = jogadoresDB.find(j => j.id === id);
             if (!jogador) {
                 alert('Jogador não encontrado!');
                 return;
             }
             
-            const temJogos = jogos.some(jogo => 
+            const temJogos = jogosDB.some(jogo => 
                 jogo.jogador1 === jogador.nome || 
                 jogo.jogador2 === jogador.nome
             );
