@@ -16,7 +16,8 @@ function sincronizarDados() {
         categoriasDefault.forEach(nome => {
             db.addCategoria({ nome });
         });
-        categorias = categoriasDefault;
+        // Recarregar categorias do banco após adicionar as padrão
+        categorias = db.getCategorias().map(cat => cat.nome);
     }
     
     // Extrair resultados dos jogos finalizados
