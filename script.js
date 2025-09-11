@@ -1,8 +1,34 @@
-// Dados globais
+// Dados globais - agora gerenciados pelo banco de dados
 let jogadores = [];
 let jogos = [];
 let resultados = [];
-let categorias = ['A-Masculino', 'A-Feminino', 'B-Masculino', 'B-Feminino']; // Categorias padrão
+let categorias = [];
+
+// Função para sincronizar dados do banco
+function sincronizarDados() {
+    jogadores = db.getJogadores();
+    jogos = db.getJogos();
+    categorias = db.getCategorias().map(cat => cat.nome);
+    
+    // Migrar categorias padrão se não existirem
+    if (categorias.length === 0) {
+        const categoriasDefault = ['A-Masculino', 'A-Feminino', 'B-Masculino', 'B-Feminino'];
+        categoriasDefault.forEach(nome => {
+            db.addCategoria({ nome });
+        });
+        categorias = categoriasDefault;
+    }
+    
+    // Extrair resultados dos jogos finalizados
+    resultados = jogos.filter(jogo => jogo.status === 'finalizado').map(jogo => ({
+        id: jogo.id,
+        jogador1: jogo.jogador1,
+        jogador2: jogo.jogador2,
+        categoria: jogo.categoria,
+        data: jogo.dataFim ? jogo.dataFim.split('T')[0] : '',
+        resultado: jogo.resultado
+    }));
+}
 
 // Funções para formatação de data
 function formatarDataParaExibicao(dataISO) {
@@ -28,9 +54,9 @@ function converterDataParaISO(dataFormatada) {
     return dataFormatada;
 }
 
-// Carregar dados do localStorage ao iniciar
+// Carregar dados do banco ao iniciar
 window.addEventListener('DOMContentLoaded', function() {
-    carregarDados();
+    sincronizarDados();
     atualizarListaJogadores();
     atualizarSelectCategoriaJogador();
     atualizarFiltroCategoria();
@@ -90,22 +116,25 @@ document.getElementById('form-jogador').addEventListener('submit', function(e) {
             return;
         }
         
-        const novoJogador = {
-            id: Date.now(),
+        // Adicionar jogador ao banco de dados
+        const novoJogador = db.addJogador({
             nome: nome,
             categoria: categoria
-        };
+        });
         
-        jogadores.push(novoJogador);
-        salvarDados();
-        atualizarListaJogadores();
-        atualizarFiltroCategoria();
-        
-        // Limpar formulário
-        document.getElementById('nome-jogador').value = '';
-        document.getElementById('categoria').value = '';
-        
-        alert('Jogador cadastrado com sucesso!');
+        if (novoJogador) {
+            sincronizarDados();
+            atualizarListaJogadores();
+            atualizarFiltroCategoria();
+            
+            // Limpar formulário
+            document.getElementById('nome-jogador').value = '';
+            document.getElementById('categoria').value = '';
+            
+            alert('Jogador cadastrado com sucesso!');
+        } else {
+            alert('Erro ao cadastrar jogador!');
+        }
     }
 });
 
@@ -158,40 +187,53 @@ function atualizarListaJogadores() {
 // Remover jogador
 function removerJogador(id) {
     if (confirm('Tem certeza que deseja remover este jogador?')) {
-        jogadores = jogadores.filter(j => j.id !== id);
+        // Verificar se o jogador tem jogos associados
+        const jogador = jogadores.find(j => j.id === id);
+        if (!jogador) return;
         
-        // Remover jogos relacionados
-        jogos = jogos.filter(jogo => 
-            jogo.jogador1Id !== id && jogo.jogador2Id !== id
+        const temJogos = jogos.some(jogo => 
+            jogo.jogador1 === jogador.nome || 
+            jogo.jogador2 === jogador.nome
         );
         
-        // Remover resultados relacionados
-        resultados = resultados.filter(resultado => 
-            resultado.jogador1Id !== id && resultado.jogador2Id !== id
-        );
+        if (temJogos) {
+            if (!confirm('Este jogador possui jogos cadastrados. Remover mesmo assim? (Os jogos serão mantidos)')) {
+                return;
+            }
+        }
         
-        salvarDados();
-        atualizarListaJogadores();
-        atualizarFiltroCategoria();
-        atualizarTabelaJogos();
-        atualizarJogosPendentes();
-        atualizarClassificacao();
+        // Remover jogador do banco de dados
+        if (db.removeJogador(id)) {
+            sincronizarDados();
+            atualizarListaJogadores();
+            atualizarFiltroCategoria();
+            atualizarTabelaJogos();
+            atualizarJogosPendentes();
+            atualizarClassificacao();
+            alert('Jogador removido com sucesso!');
+        } else {
+            alert('Erro ao remover jogador!');
+        }
     }
 }
 
 // Gerar tabela de jogos
 function gerarTabelaJogos() {
     if (confirm('Isso irá gerar novos jogos para os jogadores cadastrados. Continuar?')) {
+        // Obter dados do banco
+        const jogadoresDB = db.getJogadores();
+        const jogosDB = db.getJogos();
+        
         // Obter IDs dos jogadores que já têm jogos
         const jogadoresComJogos = new Set();
-        jogos.forEach(jogo => {
+        jogosDB.forEach(jogo => {
             jogadoresComJogos.add(jogo.jogador1Id);
             jogadoresComJogos.add(jogo.jogador2Id);
         });
         
         // Agrupar jogadores por categoria
         const jogadoresPorCategoria = {};
-        jogadores.forEach(jogador => {
+        jogadoresDB.forEach(jogador => {
             if (!jogadoresPorCategoria[jogador.categoria]) {
                 jogadoresPorCategoria[jogador.categoria] = [];
             }
@@ -212,14 +254,13 @@ function gerarTabelaJogos() {
                         const jogador2Id = jogadoresCategoria[j].id;
                         
                         // Verificar se este confronto já existe
-                        const jogoExiste = jogos.some(jogo => 
+                        const jogoExiste = jogosDB.some(jogo => 
                             (jogo.jogador1Id === jogador1Id && jogo.jogador2Id === jogador2Id) ||
                             (jogo.jogador1Id === jogador2Id && jogo.jogador2Id === jogador1Id)
                         );
                         
                         if (!jogoExiste) {
                             const novoJogo = {
-                                id: Date.now() + Math.floor(Math.random() * 1000),
                                 categoria: categoria,
                                 jogador1Id: jogador1Id,
                                 jogador2Id: jogador2Id,
@@ -228,20 +269,22 @@ function gerarTabelaJogos() {
                                 data: '',
                                 status: 'pendente'
                             };
-                            jogos.push(novoJogo);
-                            novosJogos++;
+                            
+                            if (db.addJogo(novoJogo)) {
+                                novosJogos++;
+                            }
                         }
                     }
                 }
             }
         });
         
-        salvarDados();
+        sincronizarDados();
         atualizarTabelaJogos();
         atualizarJogosPendentes();
         
         if (novosJogos > 0) {
-            alert(`${novosJogos} novos jogos criados! Total de ${jogos.length} jogos no sistema.`);
+            alert(`${novosJogos} novos jogos criados! Total de ${db.getJogos().length} jogos no sistema.`);
         } else {
             alert('Nenhum novo jogo foi criado. Todos os confrontos já existem.');
         }
@@ -389,15 +432,18 @@ function atualizarTabelaJogos() {
 // Atualizar data do jogo
 function atualizarDataJogo(jogoId, novaData) {
     console.log('Atualizando data do jogo:', jogoId, 'para:', novaData);
-    const jogo = jogos.find(j => j.id == jogoId); // Usando == para comparação mais flexível
+    const jogo = db.getJogos().find(j => j.id == jogoId); // Usando == para comparação mais flexível
     if (jogo) {
-        jogo.data = novaData;
-        salvarDados();
-        console.log('Data atualizada com sucesso!');
-        // Atualizar a tabela para refletir a mudança
-        atualizarTabelaJogos();
-        // Atualizar também a aba de resultados para sincronizar a data
-        atualizarJogosPendentes();
+        if (db.updateJogo(jogo.id, { ...jogo, data: novaData })) {
+            sincronizarDados();
+            console.log('Data atualizada com sucesso!');
+            // Atualizar a tabela para refletir a mudança
+            atualizarTabelaJogos();
+            // Atualizar também a aba de resultados para sincronizar a data
+            atualizarJogosPendentes();
+        } else {
+            console.error('Erro ao atualizar data do jogo');
+        }
     } else {
         console.error('Jogo não encontrado com ID:', jogoId);
     }
@@ -684,7 +730,7 @@ function registrarResultado(jogoId) {
         return;
     }
     
-    const jogo = jogos.find(j => j.id === jogoId);
+    const jogo = db.getJogos().find(j => j.id === jogoId);
     if (!jogo) return;
     
     const vencedorId = setsJogador1 > setsJogador2 ? jogo.jogador1Id : jogo.jogador2Id;
@@ -696,7 +742,6 @@ function registrarResultado(jogoId) {
     const totalPontosJ2 = set1J2 + set2J2 + (set3J2 !== null ? set3J2 : 0);
     
     const novoResultado = {
-        id: Date.now(),
         jogoId: jogoId,
         categoria: jogo.categoria,
         jogador1Id: jogo.jogador1Id,
@@ -714,8 +759,12 @@ function registrarResultado(jogoId) {
         data: jogo.data || new Date().toISOString().split('T')[0]
     };
     
-    resultados.push(novoResultado);
-    salvarDados();
+    if (db.addResultado(novoResultado)) {
+        sincronizarDados();
+    } else {
+        alert('Erro ao salvar resultado!');
+        return;
+    }
     
     atualizarJogosPendentes();
     atualizarTabelaJogos();
@@ -726,7 +775,7 @@ function registrarResultado(jogoId) {
 
 // Função para editar resultado existente
 function editarResultado(resultadoId) {
-    const resultado = resultados.find(r => r.id === resultadoId);
+    const resultado = db.getResultados().find(r => r.id === resultadoId);
     if (!resultado) {
         alert('Resultado não encontrado!');
         return;
@@ -912,13 +961,12 @@ function salvarEdicaoResultado(resultadoId) {
     }
     
     // Encontrar o resultado existente e atualizar
-    const resultadoIndex = resultados.findIndex(r => r.id === resultadoId);
-    if (resultadoIndex === -1) {
+    const resultadoExistente = db.getResultados().find(r => r.id === resultadoId);
+    if (!resultadoExistente) {
         alert('Resultado não encontrado!');
         return;
     }
     
-    const resultadoExistente = resultados[resultadoIndex];
     const vencedorId = setsJogador1 > setsJogador2 ? resultadoExistente.jogador1Id : resultadoExistente.jogador2Id;
     const vencedorNome = setsJogador1 > setsJogador2 ? resultadoExistente.jogador1Nome : resultadoExistente.jogador2Nome;
     const perdedorId = setsJogador1 > setsJogador2 ? resultadoExistente.jogador2Id : resultadoExistente.jogador1Id;
@@ -927,8 +975,8 @@ function salvarEdicaoResultado(resultadoId) {
     const totalPontosJ1 = set1J1 + set2J1 + (set3J1 !== null ? set3J1 : 0);
     const totalPontosJ2 = set1J2 + set2J2 + (set3J2 !== null ? set3J2 : 0);
     
-    // Atualizar o resultado
-    resultados[resultadoIndex] = {
+    // Atualizar o resultado no banco
+    const dadosAtualizados = {
         ...resultadoExistente,
         sets: sets,
         setsJogador1: setsJogador1,
@@ -940,7 +988,12 @@ function salvarEdicaoResultado(resultadoId) {
         perdedorId: perdedorId
     };
     
-    salvarDados();
+    if (!db.updateResultado(resultadoId, dadosAtualizados)) {
+        alert('Erro ao atualizar resultado!');
+        return;
+    }
+    
+    sincronizarDados();
     
     atualizarJogosPendentes();
     atualizarTabelaJogos();
@@ -1146,13 +1199,11 @@ function carregarDados() {
 // Função para limpar todos os dados (para desenvolvimento/teste)
 function limparTodosDados() {
     if (confirm('ATENÇÃO: Isso irá apagar todos os dados do sistema. Continuar?')) {
-        localStorage.removeItem('badminton_jogadores');
-        localStorage.removeItem('badminton_jogos');
-        localStorage.removeItem('badminton_resultados');
+        // Limpar dados do banco
+        db.clearAll();
         
-        jogadores = [];
-        jogos = [];
-        resultados = [];
+        // Sincronizar arrays locais
+        sincronizarDados();
         
         atualizarListaJogadores();
         atualizarFiltroCategoria();
@@ -1207,20 +1258,25 @@ document.addEventListener('DOMContentLoaded', function() {
                     return;
                 }
                 
-                // Adicionar nova categoria
-                categorias.push(nomeCategoria);
-                salvarDados();
+                // Adicionar nova categoria ao banco
+                const novaCategoria = db.addCategoria({ nome: nomeCategoria });
                 
-                // Atualizar todos os filtros
-                atualizarTodosFiltrosCategorias();
-                
-                // Atualizar lista de categorias
-                atualizarListaCategorias();
-                
-                // Limpar formulário
-                document.getElementById('nome-categoria').value = '';
-                
-                alert('Categoria adicionada com sucesso!');
+                if (novaCategoria) {
+                    sincronizarDados();
+                    
+                    // Atualizar todos os filtros
+                    atualizarTodosFiltrosCategorias();
+                    
+                    // Atualizar lista de categorias
+                    atualizarListaCategorias();
+                    
+                    // Limpar formulário
+                    document.getElementById('nome-categoria').value = '';
+                    
+                    alert('Categoria adicionada com sucesso!');
+                } else {
+                    alert('Erro ao adicionar categoria!');
+                }
             }
         });
     }
@@ -1294,11 +1350,12 @@ function removerCategoria(nomeCategoria) {
     }
     
     if (confirm(`Tem certeza que deseja remover a categoria "${nomeCategoria}"?`)) {
-        // Remover categoria do array
-        const index = categorias.indexOf(nomeCategoria);
-        if (index > -1) {
-            categorias.splice(index, 1);
-            salvarDados();
+        // Encontrar categoria no banco
+        const categoriasDB = db.getCategorias();
+        const categoria = categoriasDB.find(cat => cat.nome === nomeCategoria);
+        
+        if (categoria && db.removeCategoria(categoria.id)) {
+            sincronizarDados();
             
             // Atualizar todos os filtros
             atualizarTodosFiltrosCategorias();
@@ -1307,6 +1364,8 @@ function removerCategoria(nomeCategoria) {
             atualizarListaCategorias();
             
             alert('Categoria removida com sucesso!');
+        } else {
+            alert('Erro ao remover categoria!');
         }
     }
 }
@@ -1363,34 +1422,37 @@ function editarCategoria(categoriaOriginal, novaCategoria) {
         return false;
     }
     
-    // Atualizar categoria no array
-    const index = categorias.indexOf(categoriaOriginal);
-    if (index > -1) {
-        categorias[index] = novaCategoria;
-        
+    // Encontrar categoria no banco
+    const categoriasDB = db.getCategorias();
+    const categoria = categoriasDB.find(cat => cat.nome === categoriaOriginal);
+    
+    if (categoria && db.updateCategoria(categoria.id, { nome: novaCategoria })) {
         // Atualizar categoria em todos os jogadores
-        jogadores.forEach(jogador => {
+        const jogadoresDB = db.getJogadores();
+        jogadoresDB.forEach(jogador => {
             if (jogador.categoria === categoriaOriginal) {
-                jogador.categoria = novaCategoria;
+                db.updateJogador(jogador.id, { ...jogador, categoria: novaCategoria });
             }
         });
         
         // Atualizar categoria em todos os jogos
-        jogos.forEach(jogo => {
+        const jogosDB = db.getJogos();
+        jogosDB.forEach(jogo => {
             if (jogo.categoria === categoriaOriginal) {
-                jogo.categoria = novaCategoria;
+                db.updateJogo(jogo.id, { ...jogo, categoria: novaCategoria });
             }
         });
         
         // Atualizar categoria em todos os resultados
-        resultados.forEach(resultado => {
+        const resultadosDB = db.getResultados();
+        resultadosDB.forEach(resultado => {
             if (resultado.categoria === categoriaOriginal) {
-                resultado.categoria = novaCategoria;
+                db.updateResultado(resultado.id, { ...resultado, categoria: novaCategoria });
             }
         });
         
-        // Salvar dados
-        salvarDados();
+        // Sincronizar dados
+        sincronizarDados();
         
         // Atualizar todos os filtros e listas
         atualizarTodosFiltrosCategorias();
