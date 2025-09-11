@@ -7,6 +7,7 @@ class BadmintonDatabase {
             jogadores: 'badminton_jogadores',
             categorias: 'badminton_categorias',
             jogos: 'badminton_jogos',
+            resultados: 'badminton_resultados',
             historico: 'badminton_historico',
             configuracoes: 'badminton_configuracoes'
         };
@@ -23,6 +24,9 @@ class BadmintonDatabase {
         }
         if (!this.getData('jogos')) {
             this.saveData('jogos', []);
+        }
+        if (!this.getData('resultados')) {
+            this.saveData('resultados', []);
         }
         if (!this.getData('historico')) {
             this.saveData('historico', []);
@@ -181,6 +185,44 @@ class BadmintonDatabase {
             return sucesso;
         }
         return false;
+    }
+
+    // CRUD para Resultados
+    getResultados() {
+        return this.getData('resultados') || [];
+    }
+
+    addResultado(resultado) {
+        const resultados = this.getResultados();
+        const novoResultado = {
+            id: Date.now().toString(),
+            timestamp: new Date().toISOString(),
+            ...resultado
+        };
+        resultados.push(novoResultado);
+        
+        // Também finalizar o jogo correspondente
+        if (resultado.jogoId) {
+            this.finalizarJogo(resultado.jogoId, resultado);
+        }
+        
+        return this.saveData('resultados', resultados) ? novoResultado : null;
+    }
+
+    updateResultado(id, dadosAtualizados) {
+        const resultados = this.getResultados();
+        const index = resultados.findIndex(r => r.id === id);
+        if (index !== -1) {
+            resultados[index] = { ...resultados[index], ...dadosAtualizados };
+            return this.saveData('resultados', resultados);
+        }
+        return false;
+    }
+
+    removeResultado(id) {
+        const resultados = this.getResultados();
+        const novaLista = resultados.filter(r => r.id !== id);
+        return this.saveData('resultados', novaLista);
     }
 
     // CRUD para Histórico
