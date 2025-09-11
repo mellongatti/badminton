@@ -1318,17 +1318,39 @@ function atualizarListaCategorias() {
         return;
     }
     
+    // Verificar se há categorias inválidas
+    const categoriasInvalidas = categorias.filter(cat => !cat || cat === 'undefined' || cat === 'null');
+    
     let html = '';
-    categorias.forEach((categoria, index) => {
+    
+    // Adicionar botão para limpar categorias inválidas se existirem
+    if (categoriasInvalidas.length > 0) {
         html += `
-            <div class="categoria-item">
+            <div class="categoria-item" style="background-color: #ffe6e6; border: 1px solid #ff9999;">
                 <div class="categoria-info">
-                    <span class="categoria-nome">${categoria}</span>
+                    <span style="color: #cc0000; font-weight: bold;">⚠️ ${categoriasInvalidas.length} categoria(s) inválida(s) encontrada(s)</span>
                 </div>
                 <div class="categoria-acoes">
-                    <button class="btn-editar" onclick="abrirModalEdicao('${categoria}')">
-                        Editar
+                    <button class="btn-remover" onclick="limparCategoriasInvalidas()" style="background-color: #ff4444;">
+                        Limpar Todas
                     </button>
+                </div>
+            </div>
+        `;
+    }
+    
+    categorias.forEach((categoria, index) => {
+        const isInvalid = !categoria || categoria === 'undefined' || categoria === 'null';
+        const displayName = isInvalid ? `❌ ${categoria || 'undefined'}` : categoria;
+        const itemStyle = isInvalid ? 'style="background-color: #fff0f0; border-left: 3px solid #ff6666;"' : '';
+        
+        html += `
+            <div class="categoria-item" ${itemStyle}>
+                <div class="categoria-info">
+                    <span class="categoria-nome">${displayName}</span>
+                </div>
+                <div class="categoria-acoes">
+                    ${!isInvalid ? `<button class="btn-editar" onclick="abrirModalEdicao('${categoria}')">Editar</button>` : ''}
                     <button class="btn-remover" onclick="removerCategoria('${categoria}')">
                         Remover
                     </button>
@@ -1342,6 +1364,35 @@ function atualizarListaCategorias() {
 
 // Remover categoria
 function removerCategoria(nomeCategoria) {
+    // Tratar categorias inválidas (undefined, null, etc.)
+    const isInvalidCategory = !nomeCategoria || nomeCategoria === 'undefined' || nomeCategoria === 'null';
+    
+    if (isInvalidCategory) {
+        if (confirm('Deseja remover esta categoria inválida?')) {
+            // Remover categoria inválida do array local
+            const index = categorias.indexOf(nomeCategoria);
+            if (index > -1) {
+                categorias.splice(index, 1);
+            }
+            
+            // Tentar encontrar e remover do banco também
+            const categoriasDB = db.getCategorias();
+            const categoriaInvalida = categoriasDB.find(cat => !cat.nome || cat.nome === 'undefined' || cat.nome === 'null' || cat.nome === nomeCategoria);
+            
+            if (categoriaInvalida) {
+                db.removeCategoria(categoriaInvalida.id);
+            }
+            
+            sincronizarDados();
+            atualizarTodosFiltrosCategorias();
+            atualizarListaCategorias();
+            
+            alert('Categoria inválida removida com sucesso!');
+            return;
+        }
+        return;
+    }
+    
     // Verificar se há jogadores cadastrados nesta categoria
     const jogadoresNaCategoria = jogadores.filter(j => j.categoria === nomeCategoria);
     
@@ -1371,7 +1422,33 @@ function removerCategoria(nomeCategoria) {
     }
 }
 
-// Atualizar todos os filtros de categoria
+// Função para limpar todas as categorias inválidas
+function limparCategoriasInvalidas() {
+    if (confirm('Deseja remover TODAS as categorias inválidas? Esta ação não pode ser desfeita.')) {
+        // Filtrar categorias válidas
+        const categoriasValidas = categorias.filter(cat => cat && cat !== 'undefined' && cat !== 'null');
+        
+        // Remover categorias inválidas do banco
+        const categoriasDB = db.getCategorias();
+        categoriasDB.forEach(cat => {
+            if (!cat.nome || cat.nome === 'undefined' || cat.nome === 'null') {
+                db.removeCategoria(cat.id);
+            }
+        });
+        
+        // Atualizar array local
+        categorias = categoriasValidas;
+        
+        // Sincronizar e atualizar interface
+        sincronizarDados();
+        atualizarTodosFiltrosCategorias();
+        atualizarListaCategorias();
+        
+        alert('Todas as categorias inválidas foram removidas com sucesso!');
+    }
+}
+
+// Atualizar todos os filtros de categorias
 function atualizarTodosFiltrosCategorias() {
     atualizarFiltroCategoria();
     atualizarFiltroCategoriaResultados();
