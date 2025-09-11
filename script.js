@@ -169,7 +169,7 @@ function atualizarListaJogadores() {
                         <div class="jogador-nome">${jogador.nome}</div>
                         <div class="jogador-categoria">${jogador.categoria}</div>
                     </div>
-                    <button class="btn-remover" onclick="removerJogador(${jogador.id})">
+                    <button class="btn-remover" onclick="removerJogador('${jogador.id}')">
                         Remover
                     </button>
                 </div>
@@ -190,7 +190,10 @@ function removerJogador(id) {
     if (confirm('Tem certeza que deseja remover este jogador?')) {
         // Verificar se o jogador tem jogos associados
         const jogador = jogadores.find(j => j.id === id);
-        if (!jogador) return;
+        if (!jogador) {
+            alert('Jogador não encontrado!');
+            return;
+        }
         
         const temJogos = jogos.some(jogo => 
             jogo.jogador1 === jogador.nome || 
